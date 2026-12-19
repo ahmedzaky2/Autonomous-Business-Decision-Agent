@@ -68,6 +68,16 @@ Uploads are validated by extension, size, and file signature. Files are stored u
 
 Weights are normalized if they do not already sum to 1. Mandatory failures are tracked separately. Missing financial or SLA data reduces confidence and can apply a documented penalty. A vendor that fails a mandatory requirement cannot be ranked as fully compliant.
 
+## Analysis snapshots and scoring consistency
+
+Completed extraction, comparison, risk, and evidence results are stored as immutable stage snapshots with model, deployment, prompt version, schema version, analysis mode, and timestamps. Report generation freezes one `report_snapshot` and scores only that snapshot. Repeated report generation reuses the frozen analysis. Explicit re-analysis archives the previous snapshot instead of destroying it.
+
+Independent vendor extractions may run concurrently. Comparison, risk analysis, scoring, evidence verification, and report generation wait for their required completed stages.
+
+## Observability
+
+Every `AzureLLMService` operation records latency, retries, success or failure, and token usage when Azure returns it. Estimated cost is stored only when pricing configuration and token counts are both available.
+
 ## Mock mode
 
 `MOCK_LLM=true` runs the same tools, scoring, report schema, SSE events, and APIs without Azure. Unit tests use this mode.

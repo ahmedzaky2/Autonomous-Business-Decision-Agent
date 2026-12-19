@@ -173,6 +173,7 @@ class RiskItem(BaseModel):
     confidence: float | None = None
     uncertainty: str | None = None
     analysis_method: Literal["llm", "deterministic", "deterministic_fallback"] | None = None
+    risk_kind: Literal["confirmed", "potential", "missing_information"] | None = None
 
 
 class EvidenceCheck(BaseModel):

@@ -30,9 +30,9 @@ class EvaluationStore:
 
     def get(self, evaluation_id: str) -> EvaluationRecord | None:
         path = self._path(evaluation_id)
-        if not path.exists():
-            return None
         with self._lock:
+            if not path.exists():
+                return None
             return EvaluationRecord.model_validate_json(path.read_text(encoding="utf-8"))
 
     def save(self, record: EvaluationRecord) -> EvaluationRecord:
@@ -41,6 +41,15 @@ class EvaluationStore:
         with self._lock:
             path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
         return record
+
+    def save_fields(self, evaluation_id: str, **fields: Any) -> EvaluationRecord:
+        """Update selected record fields without replacing concurrent analysis writes."""
+
+        def _mutate(record: EvaluationRecord) -> None:
+            for key, value in fields.items():
+                setattr(record, key, value)
+
+        return self.update(evaluation_id, _mutate)
 
     def update(self, evaluation_id: str, mutator) -> EvaluationRecord:
         with self._lock:
@@ -61,11 +70,13 @@ class EvaluationStore:
 
     def append_event(self, evaluation_id: str, event: ExecutionEvent) -> ExecutionEvent:
         with self._lock:
-            record = self.get(evaluation_id)
-            if record is None:
+            path = self._path(evaluation_id)
+            if not path.exists():
                 raise KeyError(evaluation_id)
+            record = EvaluationRecord.model_validate_json(path.read_text(encoding="utf-8"))
             record.events.append(event)
-            self.save(record)
+            record.updated_at = utc_now()
+            path.write_text(record.model_dump_json(indent=2), encoding="utf-8")
             subscribers = list(self._subscribers.get(evaluation_id, []))
         for queue in subscribers:
             queue.put(event)

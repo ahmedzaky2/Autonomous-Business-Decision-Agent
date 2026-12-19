@@ -106,18 +106,23 @@ def run_workflow_evaluation(evaluation_id: str) -> dict[str, Any]:
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     record = store.get(evaluation_id) or record
-    record.metrics = {
+    metrics = {
         "engine": "workflow",
         "duration_ms": duration_ms,
         "token_usage": {"total_tokens": 0, "note": "Traditional workflow does not call the LLM."},
         "tool_calls": sum(1 for event in record.events if event.event_type == "tool_started"),
         "tool_errors": sum(1 for event in record.events if event.event_type == "tool_failed"),
         "tools_selected": sorted({event.tool_name for event in record.events if event.tool_name}),
+        "llm_metrics": (record.analysis or {}).get("llm_metrics"),
     }
-    record.status = "completed"
-    record.completed_at = utc_now()
-    record.engine = "workflow"
-    store.save(record)
+    store.save_fields(
+        evaluation_id,
+        metrics=metrics,
+        status="completed",
+        completed_at=utc_now(),
+        engine="workflow",
+    )
+    record = store.get(evaluation_id) or record
     emit(
         evaluation_id,
         "run_completed",

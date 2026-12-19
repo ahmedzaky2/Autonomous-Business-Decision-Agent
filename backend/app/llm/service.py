@@ -33,6 +33,10 @@ class LLMStructuredResult(BaseModel):
     api_style: str
     attempts: int
     purpose: str = ""
+    latency_ms: int | None = None
+    retry_count: int | None = None
+    success: bool = True
+    estimated_cost: dict[str, Any] | None = None
 
 
 class AzureLLMService:
@@ -60,62 +64,112 @@ class AzureLLMService:
         schema: type[T],
         purpose: str,
     ) -> tuple[T, LLMStructuredResult]:
-        if self.settings.mock_llm:
-            raise ModelInvocationError("MOCK_LLM=true; Azure OpenAI tool calls are disabled.")
-        missing = self.settings.missing_azure_fields()
-        if missing:
-            raise ModelInvocationError(
-                "Azure OpenAI configuration is incomplete. Missing: " + ", ".join(missing)
-            )
-
-        last_invalid: InvalidModelOutputError | None = None
+        started = time.perf_counter()
+        last_usage = TokenUsage(available=False, note="Token usage was not returned for this operation.")
         attempts = 0
-        max_attempts = max(1, self.settings.llm_max_retries + 1)
-        while attempts < max_attempts:
-            attempts += 1
-            try:
-                payload, usage = self._invoke(system_prompt, user_prompt, purpose=purpose, attempt=attempts)
-                parsed = self._parse_structured(payload, schema)
-                result = LLMStructuredResult(
-                    data=parsed.model_dump(),
-                    usage=usage,
-                    deployment=self.settings.tool_deployment_name,
-                    api_style=self.settings.api_style,
-                    attempts=attempts,
-                    purpose=purpose,
+        try:
+            if self.settings.mock_llm:
+                raise ModelInvocationError("MOCK_LLM=true; Azure OpenAI tool calls are disabled.")
+            missing = self.settings.missing_azure_fields()
+            if missing:
+                raise ModelInvocationError(
+                    "Azure OpenAI configuration is incomplete. Missing: " + ", ".join(missing)
                 )
-                logger.info(
-                    "LLM structured call succeeded purpose=%s deployment=%s attempts=%s tokens_available=%s",
-                    purpose,
-                    self.settings.tool_deployment_name,
-                    attempts,
-                    usage.available,
-                )
-                return parsed, result
-            except InvalidModelOutputError as exc:
-                last_invalid = exc
-                logger.warning(
-                    "LLM returned invalid structured output purpose=%s attempt=%s/%s",
-                    purpose,
-                    attempts,
-                    max_attempts,
-                )
-                if attempts >= max_attempts:
-                    break
-                self._sleep(self.settings.llm_retry_backoff_seconds)
-            except ModelInvocationError as exc:
-                logger.warning(
-                    "LLM invocation failed purpose=%s attempt=%s/%s retryable=%s status=%s",
-                    purpose,
-                    attempts,
-                    max_attempts,
-                    exc.retryable,
-                    exc.status_code,
-                )
-                if not exc.retryable or attempts >= max_attempts:
-                    raise
-                self._sleep(self.settings.llm_retry_backoff_seconds)
-        raise last_invalid or InvalidModelOutputError("Model output could not be validated.")
+
+            last_invalid: InvalidModelOutputError | None = None
+            max_attempts = max(1, self.settings.llm_max_retries + 1)
+            while attempts < max_attempts:
+                attempts += 1
+                try:
+                    payload, usage = self._invoke(system_prompt, user_prompt, purpose=purpose, attempt=attempts)
+                    last_usage = usage
+                    parsed = self._parse_structured(payload, schema)
+                    latency_ms = int((time.perf_counter() - started) * 1000)
+                    result = LLMStructuredResult(
+                        data=parsed.model_dump(),
+                        usage=usage,
+                        deployment=self.settings.tool_deployment_name,
+                        api_style=self.settings.api_style,
+                        attempts=attempts,
+                        purpose=purpose,
+                        latency_ms=latency_ms,
+                        retry_count=max(0, attempts - 1),
+                        success=True,
+                    )
+                    logger.info(
+                        "LLM structured call succeeded purpose=%s deployment=%s attempts=%s tokens_available=%s latency_ms=%s",
+                        purpose,
+                        self.settings.tool_deployment_name,
+                        attempts,
+                        usage.available,
+                        latency_ms,
+                    )
+                    self._persist_operation(result, success=True)
+                    return parsed, result
+                except InvalidModelOutputError as exc:
+                    last_invalid = exc
+                    logger.warning(
+                        "LLM returned invalid structured output purpose=%s attempt=%s/%s",
+                        purpose,
+                        attempts,
+                        max_attempts,
+                    )
+                    if attempts >= max_attempts:
+                        break
+                    self._sleep(self.settings.llm_retry_backoff_seconds)
+                except ModelInvocationError as exc:
+                    logger.warning(
+                        "LLM invocation failed purpose=%s attempt=%s/%s retryable=%s status=%s",
+                        purpose,
+                        attempts,
+                        max_attempts,
+                        exc.retryable,
+                        exc.status_code,
+                    )
+                    if not exc.retryable or attempts >= max_attempts:
+                        raise
+                    self._sleep(self.settings.llm_retry_backoff_seconds)
+            raise last_invalid or InvalidModelOutputError("Model output could not be validated.")
+        except Exception as exc:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            failed = LLMStructuredResult(
+                data={},
+                usage=last_usage,
+                deployment=self.settings.tool_deployment_name,
+                api_style=self.settings.api_style,
+                attempts=max(attempts, 1),
+                purpose=purpose,
+                latency_ms=latency_ms,
+                retry_count=max(0, attempts - 1),
+                success=False,
+            )
+            self._persist_operation(failed, success=False, error=str(exc))
+            raise
+
+    def _persist_operation(
+        self,
+        result: LLMStructuredResult,
+        *,
+        success: bool,
+        error: str | None = None,
+    ) -> None:
+        from app.llm.usage import estimate_cost, record_llm_operation
+
+        cost = estimate_cost(result.usage)
+        result.estimated_cost = cost
+        record_llm_operation(
+            None,
+            purpose=result.purpose,
+            usage=result.usage,
+            request_count=result.attempts,
+            method="llm",
+            deployment=result.deployment,
+            latency_ms=result.latency_ms,
+            retry_count=result.retry_count,
+            success=success,
+            error=error,
+            source="provider",
+        )
 
     def _invoke(
         self,

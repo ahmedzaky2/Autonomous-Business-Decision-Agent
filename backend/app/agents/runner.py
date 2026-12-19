@@ -130,20 +130,25 @@ def run_crew_evaluation(evaluation_id: str) -> dict[str, Any]:
 
     duration_ms = int((time.perf_counter() - started) * 1000)
     tool_events = [event for event in record.events if event.event_type in {"tool_started", "tool_finished", "tool_failed"}]
-    record.metrics = {
+    metrics = {
         "engine": "crewai",
         "duration_ms": duration_ms,
         "token_usage": merge_run_token_usage(token_usage, record.analysis),
         "tool_token_usage": (record.analysis or {}).get("llm_usage"),
+        "llm_metrics": (record.analysis or {}).get("llm_metrics"),
         "tool_calls": sum(1 for event in record.events if event.event_type == "tool_started"),
         "tool_errors": sum(1 for event in record.events if event.event_type == "tool_failed"),
         "tools_selected": sorted({event.tool_name for event in tool_events if event.tool_name}),
         "raw_agent_output": raw_output[:2000],
     }
-    record.status = "completed"
-    record.completed_at = utc_now()
-    record.engine = "crewai"
-    store.save(record)
+    store.save_fields(
+        evaluation_id,
+        metrics=metrics,
+        status="completed",
+        completed_at=utc_now(),
+        engine="crewai",
+    )
+    record = store.get(evaluation_id) or record
     emit(
         evaluation_id,
         "run_completed",

@@ -34,6 +34,7 @@ def analyze_risks(extraction: dict[str, Any], criteria: EvaluationCriteria | Non
                 business_impact="Decision confidence is reduced and hidden costs or service gaps may appear after award.",
                 mitigation="Request a complete written clarification before any commercial commitment.",
                 category="missing_information",
+                risk_kind="missing_information",
             )
         )
 

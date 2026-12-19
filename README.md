@@ -85,6 +85,8 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 Phase 1 LLM extraction notes: [docs/PHASE1.md](docs/PHASE1.md)
 
+Phase 2.5 reliability notes: [docs/PHASE2.5.md](docs/PHASE2.5.md)
+
 ## Quick start
 
 Full install and run steps: [docs/SETUP.md](docs/SETUP.md)
@@ -151,4 +153,5 @@ npm test
 
 - [Setup and run guide](docs/SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Phase 2.5 reliability](docs/PHASE2.5.md)
 - [Demo scenarios](docs/DEMO.md)

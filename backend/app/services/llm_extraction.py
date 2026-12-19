@@ -60,6 +60,7 @@ def extract_documents_with_llm(
     documents: list[dict[str, Any]],
     schema: ExtractionSchema | None = None,
     llm_service: AzureLLMService | None = None,
+    analysis_instructions: str | None = None,
 ) -> ExtractionResult:
     settings = get_settings()
     schema = schema or default_extraction_schema()
@@ -79,7 +80,7 @@ def extract_documents_with_llm(
 
     for chunk in chunks:
         request_count += 1
-        payload, usage = _extract_chunk(service, schema, chunk, documents)
+        payload, usage = _extract_chunk(service, schema, chunk, documents, analysis_instructions)
         usage_items.append(usage)
         normalized = _normalize_payload(payload, schema, chunk.document_id, chunk.page_number)
         validated = {
@@ -127,8 +128,9 @@ def _extract_chunk(
     schema: ExtractionSchema,
     chunk,
     documents: list[dict[str, Any]],
+    analysis_instructions: str | None = None,
 ) -> tuple[LLMExtractionPayload, TokenUsage]:
-    user_prompt = _chunk_prompt(schema, chunk, documents)
+    user_prompt = _chunk_prompt(schema, chunk, documents, analysis_instructions)
     parsed, meta = service.complete_structured(
         system_prompt=SYSTEM_PROMPT,
         user_prompt=user_prompt,
@@ -138,7 +140,12 @@ def _extract_chunk(
     return parsed, meta.usage
 
 
-def _chunk_prompt(schema: ExtractionSchema, chunk, documents: list[dict[str, Any]]) -> str:
+def _chunk_prompt(
+    schema: ExtractionSchema,
+    chunk,
+    documents: list[dict[str, Any]],
+    analysis_instructions: str | None = None,
+) -> str:
     schema_payload = {
         "schema_name": schema.name,
         "fields": [item.model_dump() for item in schema.fields],
@@ -166,6 +173,11 @@ def _chunk_prompt(schema: ExtractionSchema, chunk, documents: list[dict[str, Any
         f"chunk_index={chunk.chunk_index} filename={chunk.filename}\n\n"
         f"{wrapped}\n\n"
         "Return JSON for every schema field. Use the current chunk's document_id and page_number in evidence."
+        + (
+            f"\n\nTrusted analysis instructions:\n{analysis_instructions}"
+            if analysis_instructions
+            else ""
+        )
     )
 
 

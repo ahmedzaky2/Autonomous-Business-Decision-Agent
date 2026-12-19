@@ -21,10 +21,14 @@ def run_mock_evaluation(evaluation_id: str) -> dict[str, Any]:
     report = run_workflow_evaluation(evaluation_id)
     record = store.get(evaluation_id)
     if record:
-        record.engine = "mock"
-        record.metrics["engine"] = "mock"
-        record.metrics["duration_ms"] = int((time.perf_counter() - started) * 1000)
-        record.status = "completed"
-        record.completed_at = utc_now()
-        store.save(record)
+        metrics = dict(record.metrics or {})
+        metrics["engine"] = "mock"
+        metrics["duration_ms"] = int((time.perf_counter() - started) * 1000)
+        store.save_fields(
+            evaluation_id,
+            engine="mock",
+            metrics=metrics,
+            status="completed",
+            completed_at=utc_now(),
+        )
     return report

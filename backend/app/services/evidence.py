@@ -552,6 +552,40 @@ def verify_claims(claims: list[dict[str, Any]], documents: list[dict[str, Any]])
                     "Document existence or a title line is not treated as evidence."
                 )
 
+        references = [reference] if reference else []
+        if needle and pages and not negative:
+            from app.extraction.evidence import collect_claim_sources, reconcile_claim_status
+
+            aggregation = collect_claim_sources(needle, scoped_docs, field=field)
+            aggregated_status, aggregated_reason, aggregated_refs = reconcile_claim_status(
+                status,
+                aggregation,
+                claim=needle,
+            )
+            if aggregated_status in {"conflicting", "contradicted"} or (
+                aggregated_status == "inconclusive" and status == "supported"
+            ):
+                status = aggregated_status
+                explanation = aggregated_reason
+            merged = []
+            seen_refs = set()
+            for item in references + [
+                EvidenceRef(
+                    document_id=ref["document_id"],
+                    filename=ref.get("filename") or ref["document_id"],
+                    page_number=ref.get("page_number"),
+                    excerpt=ref["excerpt"],
+                    field=field,
+                )
+                for ref in aggregated_refs
+            ]:
+                key = (item.document_id, item.page_number, item.excerpt)
+                if key in seen_refs:
+                    continue
+                seen_refs.add(key)
+                merged.append(item)
+            references = merged or references
+
         verified = status == "supported"
         results.append(
             EvidenceCheck(
@@ -559,7 +593,7 @@ def verify_claims(claims: list[dict[str, Any]], documents: list[dict[str, Any]])
                 verified=verified,
                 label="verified" if verified else "unverified",
                 status=status,  # type: ignore[arg-type]
-                references=[reference] if reference else [],
+                references=references,
                 notes=explanation,
                 explanation=explanation,
             )

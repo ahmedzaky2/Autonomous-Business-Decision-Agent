@@ -31,11 +31,13 @@ def _run_job(evaluation_id: str, engine: str) -> None:
     record = store.get(evaluation_id)
     if record is None:
         return
-    record.status = "running"
-    record.started_at = utc_now()
-    record.engine = engine  # type: ignore[assignment]
-    record.error = None
-    store.save(record)
+    store.save_fields(
+        evaluation_id,
+        status="running",
+        started_at=utc_now(),
+        engine=engine,
+        error=None,
+    )
     try:
         if engine == "workflow":
             run_workflow_evaluation(evaluation_id)
@@ -47,10 +49,12 @@ def _run_job(evaluation_id: str, engine: str) -> None:
         logger.exception("Evaluation job failed")
         record = store.get(evaluation_id)
         if record:
-            record.status = "failed"
-            record.error = str(exc)
-            record.completed_at = utc_now()
-            store.save(record)
+            store.save_fields(
+                evaluation_id,
+                status="failed",
+                error=str(exc),
+                completed_at=utc_now(),
+            )
         emit(
             evaluation_id,
             "run_failed",

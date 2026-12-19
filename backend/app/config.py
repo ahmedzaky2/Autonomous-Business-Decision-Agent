@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     llm_api_style: str = ""
     llm_max_retries: int = 2
     llm_retry_backoff_seconds: float = 0.4
+    azure_openai_input_usd_per_1m_tokens: float | None = None
+    azure_openai_output_usd_per_1m_tokens: float | None = None
     llm_chunk_chars: int = 3500
     llm_chunk_overlap_chars: int = 250
     extraction_mode: Literal["auto", "llm", "deterministic"] = "auto"

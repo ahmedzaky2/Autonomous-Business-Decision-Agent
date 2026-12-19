@@ -24,6 +24,7 @@ from app.schemas import (
 )
 from app.security import sanitize_filename
 from app.benchmark.runner import run_benchmark
+from app.services.analysis import reanalyze_evaluation
 from app.services.pdf_export import export_report_pdf
 from app.services.requirements import canonicalize_requirements
 from app.store import store
@@ -276,6 +277,18 @@ def stream_events(evaluation_id: str) -> StreamingResponse:
 def event_history(evaluation_id: str) -> dict:
     record = _get_or_404(evaluation_id)
     return {"status": record.status, "events": [item.model_dump() for item in record.events]}
+
+
+@router.post("/evaluations/{evaluation_id}/reanalyze")
+def reanalyze(evaluation_id: str) -> dict:
+    _get_or_404(evaluation_id)
+    report = reanalyze_evaluation(evaluation_id)
+    record = store.get(evaluation_id)
+    return {
+        "evaluation_id": evaluation_id,
+        "report": report,
+        "snapshot_history": ((record.analysis or {}).get("snapshot_history") if record else []),
+    }
 
 
 @router.get("/evaluations/{evaluation_id}/report")

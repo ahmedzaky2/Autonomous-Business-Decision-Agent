@@ -8,7 +8,9 @@ from app.documents.extractor import extract_document
 from app.extraction.adapter import extraction_result_to_vendor_facts
 from app.extraction.defaults import default_extraction_schema
 from app.schemas import EvaluationRecord, RiskItem, VendorScore
-from app.llm.usage import record_llm_operation
+from app.llm.usage import record_logical_operation_if_needed
+from app.schemas import utc_now
+from app.services.dependencies import begin_stage, end_stage, run_stage, wait_for_stage
 from app.services.llm_evidence import verify_claims_with_llm
 from app.services.llm_extraction import (
     extract_documents_with_llm,
@@ -22,19 +24,31 @@ from app.services.parsing import extract_vendor_facts
 from app.services.report import build_decision_report
 from app.services.requirements import canonicalize_requirements, validate_requirement_definitions
 from app.services.scoring import collect_peer_tcos, normalize_weights, score_vendor
+from app.services.snapshots import (
+    archive_current_analysis,
+    completed_comparison,
+    completed_evidence,
+    completed_extraction,
+    completed_risks,
+    freeze_report_snapshot,
+    persist_stage,
+    provenance,
+    scoring_snapshot,
+)
 from app.store import store
 
 
 def _canonicalize_record(record: EvaluationRecord) -> EvaluationRecord:
     requirements, notes = canonicalize_requirements(record.requirements)
     if notes:
-        record.requirements = requirements
-        analysis = record.analysis or {}
-        analysis["requirement_canonicalization"] = notes
-        record.analysis = analysis
-        store.save(record)
-        record = store.get(record.evaluation_id) or record
-    return record
+        def _mutate(current: EvaluationRecord) -> None:
+            current.requirements = requirements
+            analysis = current.analysis or {}
+            analysis["requirement_canonicalization"] = notes
+            current.analysis = analysis
+
+        return store.update(record.evaluation_id, _mutate)
+    return store.get(record.evaluation_id) or record
 
 
 def _display_name(record: EvaluationRecord, vendor_id: str, extraction: dict[str, Any] | None = None) -> str:
@@ -114,41 +128,78 @@ def extract_vendor(
     vendor_id: str,
     document_id: str | None = None,
     method: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
-    documents = [
-        item
-        for item in document_payloads(record)
-        if item["vendor_id"] == vendor_id and (document_id is None or item["document_id"] == document_id)
-    ]
-    if not documents:
-        raise ValueError(f"No documents found for vendor {vendor_id}")
-    usable = [item for item in documents if item.get("status") == "extracted" or item.get("full_text")]
-    if not usable:
-        raise ValueError(
-            f"Vendor {vendor_id} documents could not be extracted. "
-            + "; ".join(item.get("error") or item.get("status", "unknown") for item in documents)
-        )
-    facts = _extract_facts(vendor_id, usable, method=method)
-    facts = _apply_display_name(record, facts)
-    if facts.get("extraction_method") in {"llm", "deterministic_fallback"}:
-        record_llm_operation(
-            record.evaluation_id,
-            purpose="document_extraction",
-            usage=facts.get("token_usage"),
-            entity_id=vendor_id,
-            request_count=int(facts.get("llm_request_count") or 0),
-            method=str(facts.get("extraction_method")),
-        )
+    record = store.get(record.evaluation_id) or record
+    existing = None if force else completed_extraction(record, vendor_id)
+    if existing and _method_compatible(existing.get("extraction_method"), method):
+        return existing
 
-    def _mutate(current: EvaluationRecord) -> None:
-        analysis = current.analysis or {}
-        extractions = dict(analysis.get("extractions") or {})
-        extractions[vendor_id] = facts
-        analysis["extractions"] = extractions
-        current.analysis = analysis
+    def _produce() -> dict[str, Any]:
+        current = store.get(record.evaluation_id) or record
+        reused = None if force else completed_extraction(current, vendor_id)
+        if reused and _method_compatible(reused.get("extraction_method"), method):
+            return reused
+        documents = [
+            item
+            for item in document_payloads(current)
+            if item["vendor_id"] == vendor_id and (document_id is None or item["document_id"] == document_id)
+        ]
+        if not documents:
+            raise ValueError(f"No documents found for vendor {vendor_id}")
+        usable = [item for item in documents if item.get("status") == "extracted" or item.get("full_text")]
+        if not usable:
+            raise ValueError(
+                f"Vendor {vendor_id} documents could not be extracted. "
+                + "; ".join(item.get("error") or item.get("status", "unknown") for item in documents)
+            )
+        started_at = utc_now()
+        facts = _extract_facts(vendor_id, usable, method=method)
+        facts = _apply_display_name(current, facts)
+        if facts.get("extraction_method") in {"llm", "deterministic_fallback"}:
+            record_logical_operation_if_needed(
+                current.evaluation_id,
+                purpose="document_extraction",
+                usage=facts.get("token_usage"),
+                entity_id=vendor_id,
+                request_count=int(facts.get("llm_request_count") or 0),
+                method=str(facts.get("extraction_method")),
+            )
 
-    store.update(record.evaluation_id, _mutate)
-    return facts
+        def _mutate(latest: EvaluationRecord) -> None:
+            latest.analysis = persist_stage(
+                latest.analysis or {},
+                stage="extraction",
+                entity_id=vendor_id,
+                payload=facts,
+                provenance_payload=provenance(
+                    "extraction",
+                    method=str(facts.get("extraction_method") or method or "deterministic"),
+                    started_at=started_at,
+                ),
+            )
+
+        store.update(current.evaluation_id, _mutate)
+        return facts
+
+    produced = run_stage(record.evaluation_id, "extract", _produce, entity_id=vendor_id)
+    if produced is not None:
+        return produced
+    refreshed = store.get(record.evaluation_id) or record
+    snapshot = completed_extraction(refreshed, vendor_id)
+    if snapshot is None:
+        raise ValueError(f"Extraction for {vendor_id} did not complete.")
+    return snapshot
+
+
+def _method_compatible(existing_method: str | None, requested: str | None) -> bool:
+    if requested is None:
+        return True
+    if requested == existing_method:
+        return True
+    if requested == "llm" and existing_method in {"llm", "deterministic_fallback"}:
+        return True
+    return False
 
 
 def _extract_facts(vendor_id: str, documents: list[dict[str, Any]], method: str | None = None) -> dict[str, Any]:
@@ -307,54 +358,92 @@ def _resolved_analysis_method(record: EvaluationRecord, method: str | None = Non
     return "llm" if llm_analysis_enabled() else "deterministic"
 
 
-def compare_vendor(record: EvaluationRecord, vendor_id: str, method: str | None = None) -> dict[str, Any]:
-    extraction = ((record.analysis or {}).get("extractions") or {}).get(vendor_id)
-    if not extraction:
-        extraction = extract_vendor(record, vendor_id)
-        record = store.get(record.evaluation_id) or record
-    requirements = get_requirements_payload(record)
-    documents = [item for item in document_payloads(record) if item.get("vendor_id") == vendor_id]
-    comparison, usage, request_count = compare_vendor_semantics(
-        extraction,
-        requirements,
-        documents,
-        use_llm=_resolved_analysis_method(record, method) == "llm",
-    )
-    if comparison.get("comparison_method") in {"llm", "deterministic_fallback"}:
-        record_llm_operation(
-            record.evaluation_id,
-            purpose="semantic_comparison",
-            usage=usage,
-            entity_id=vendor_id,
-            request_count=request_count,
-            method=str(comparison.get("comparison_method")),
+def compare_vendor(
+    record: EvaluationRecord,
+    vendor_id: str,
+    method: str | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    record = store.get(record.evaluation_id) or record
+    existing = None if force else completed_comparison(record, vendor_id)
+    if existing and _method_compatible(existing.get("comparison_method"), method):
+        return existing
+
+    def _produce() -> dict[str, Any]:
+        current = store.get(record.evaluation_id) or record
+        reused = None if force else completed_comparison(current, vendor_id)
+        if reused and _method_compatible(reused.get("comparison_method"), method):
+            return reused
+        extraction = completed_extraction(current, vendor_id) or extract_vendor(current, vendor_id, method=method)
+        current = store.get(record.evaluation_id) or current
+        requirements = get_requirements_payload(current)
+        documents = [item for item in document_payloads(current) if item.get("vendor_id") == vendor_id]
+        started_at = utc_now()
+        comparison, usage, request_count = compare_vendor_semantics(
+            extraction,
+            requirements,
+            documents,
+            use_llm=_resolved_analysis_method(current, method) == "llm",
         )
+        if comparison.get("comparison_method") in {"llm", "deterministic_fallback"}:
+            record_logical_operation_if_needed(
+                current.evaluation_id,
+                purpose="semantic_comparison",
+                usage=usage,
+                entity_id=vendor_id,
+                request_count=request_count,
+                method=str(comparison.get("comparison_method")),
+            )
 
-    def _mutate(current: EvaluationRecord) -> None:
-        analysis = current.analysis or {}
-        comparisons = dict(analysis.get("comparisons") or {})
-        comparisons[vendor_id] = comparison
-        analysis["comparisons"] = comparisons
-        current.analysis = analysis
+        def _mutate(latest: EvaluationRecord) -> None:
+            latest.analysis = persist_stage(
+                latest.analysis or {},
+                stage="comparison",
+                entity_id=vendor_id,
+                payload=comparison,
+                provenance_payload=provenance(
+                    "comparison",
+                    method=str(comparison.get("comparison_method") or method or "deterministic"),
+                    started_at=started_at,
+                ),
+            )
 
-    store.update(record.evaluation_id, _mutate)
-    return comparison
+        store.update(current.evaluation_id, _mutate)
+        return comparison
+
+    produced = run_stage(
+        record.evaluation_id,
+        "compare",
+        _produce,
+        entity_id=vendor_id,
+        wait_for=[("extract", vendor_id)],
+    )
+    if produced is not None:
+        return produced
+    refreshed = store.get(record.evaluation_id) or record
+    snapshot = completed_comparison(refreshed, vendor_id)
+    if snapshot is None:
+        raise ValueError(f"Comparison for {vendor_id} did not complete.")
+    return snapshot
 
 
 def score_one_vendor(record: EvaluationRecord, vendor_id: str) -> dict[str, Any]:
     record = store.get(record.evaluation_id) or record
-    analysis = record.analysis or {}
-    extraction = (analysis.get("extractions") or {}).get(vendor_id) or extract_vendor(record, vendor_id)
+    wait_for_stage(record.evaluation_id, "extract", vendor_id)
+    wait_for_stage(record.evaluation_id, "compare", vendor_id)
+    wait_for_stage(record.evaluation_id, "risks", vendor_id)
+    extraction = completed_extraction(record, vendor_id) or extract_vendor(record, vendor_id)
     record = store.get(record.evaluation_id) or record
-    analysis = record.analysis or {}
-    extraction = _apply_display_name(record, extraction)
-    comparison = (analysis.get("comparisons") or {}).get(vendor_id)
-    if not comparison:
-        comparison = compare_vendor(record, vendor_id)
+    comparison = completed_comparison(record, vendor_id) or compare_vendor(record, vendor_id)
+    record = store.get(record.evaluation_id) or record
+    if completed_risks(record, vendor_id) is None:
+        analyze_vendor(record, vendor_id)
         record = store.get(record.evaluation_id) or record
-        analysis = record.analysis or {}
-    risks = analysis.get("risks") or []
-    extractions = list((analysis.get("extractions") or {}).values())
+    snapshot = scoring_snapshot(record)
+    extraction = _apply_display_name(record, snapshot["extractions"].get(vendor_id) or extraction)
+    comparison = snapshot["comparisons"].get(vendor_id) or comparison
+    risks = snapshot["risks"]
+    extractions = list(snapshot["extractions"].values()) or [extraction]
     record = _canonicalize_record(record)
     issues = validate_requirement_definitions(record.requirements)
     blocking = [item for item in issues if "has no configured threshold" in item]
@@ -370,58 +459,129 @@ def score_one_vendor(record: EvaluationRecord, vendor_id: str) -> dict[str, Any]
     payload = score.model_dump()
 
     def _mutate(current: EvaluationRecord) -> None:
-        analysis = current.analysis or {}
-        scores = dict(analysis.get("scores") or {})
-        scores[vendor_id] = payload
-        analysis["scores"] = scores
-        current.analysis = analysis
+        current.analysis = persist_stage(
+            current.analysis or {},
+            stage="score",
+            entity_id=vendor_id,
+            payload=payload,
+            provenance_payload=provenance("score", method="deterministic"),
+        )
 
     store.update(record.evaluation_id, _mutate)
     return payload
 
 
-def analyze_vendor(record: EvaluationRecord, vendor_id: str, method: str | None = None) -> list[dict[str, Any]]:
+def analyze_vendor(
+    record: EvaluationRecord,
+    vendor_id: str,
+    method: str | None = None,
+    force: bool = False,
+) -> list[dict[str, Any]]:
     record = store.get(record.evaluation_id) or record
-    record = _canonicalize_record(record)
-    extraction = ((record.analysis or {}).get("extractions") or {}).get(vendor_id) or extract_vendor(record, vendor_id)
-    record = store.get(record.evaluation_id) or record
-    comparison = ((record.analysis or {}).get("comparisons") or {}).get(vendor_id)
-    documents = [item for item in document_payloads(record) if item.get("vendor_id") == vendor_id]
-    risks, usage, request_count = analyze_vendor_risks_llm(
-        extraction,
-        record.requirements.evaluation,
-        comparison,
-        documents,
-        use_llm=_resolved_analysis_method(record, method) == "llm",
-    )
-    if any(item.get("analysis_method") in {"llm", "deterministic_fallback"} for item in risks) or (
-        _resolved_analysis_method(record, method) == "llm"
-    ):
-        record_llm_operation(
-            record.evaluation_id,
-            purpose="risk_analysis",
-            usage=usage,
-            entity_id=vendor_id,
-            request_count=request_count,
-            method=str((risks[0] or {}).get("analysis_method") if risks else "llm"),
+    existing = None if force else completed_risks(record, vendor_id)
+    if existing is not None:
+        return existing
+
+    def _produce() -> list[dict[str, Any]]:
+        current = store.get(record.evaluation_id) or record
+        current = _canonicalize_record(current)
+        reused = None if force else completed_risks(current, vendor_id)
+        if reused is not None:
+            return reused
+        extraction = completed_extraction(current, vendor_id) or extract_vendor(current, vendor_id, method=method)
+        current = store.get(record.evaluation_id) or current
+        comparison = completed_comparison(current, vendor_id)
+        documents = [item for item in document_payloads(current) if item.get("vendor_id") == vendor_id]
+        started_at = utc_now()
+        risks, usage, request_count = analyze_vendor_risks_llm(
+            extraction,
+            current.requirements.evaluation,
+            comparison,
+            documents,
+            use_llm=_resolved_analysis_method(current, method) == "llm",
         )
+        if any(item.get("analysis_method") in {"llm", "deterministic_fallback"} for item in risks) or (
+            _resolved_analysis_method(current, method) == "llm"
+        ):
+            record_logical_operation_if_needed(
+                current.evaluation_id,
+                purpose="risk_analysis",
+                usage=usage,
+                entity_id=vendor_id,
+                request_count=request_count,
+                method=str((risks[0] or {}).get("analysis_method") if risks else "llm"),
+            )
 
-    def _mutate(current: EvaluationRecord) -> None:
-        analysis = current.analysis or {}
-        existing = [item for item in (analysis.get("risks") or []) if item.get("vendor_id") != vendor_id]
-        analysis["risks"] = existing + risks
-        current.analysis = analysis
+        def _mutate(latest: EvaluationRecord) -> None:
+            latest.analysis = persist_stage(
+                latest.analysis or {},
+                stage="risk",
+                entity_id=vendor_id,
+                payload=risks,
+                provenance_payload=provenance(
+                    "risk",
+                    method=str((risks[0] or {}).get("analysis_method") if risks else method or "deterministic"),
+                    started_at=started_at,
+                ),
+            )
 
-    store.update(record.evaluation_id, _mutate)
-    return risks
+        store.update(current.evaluation_id, _mutate)
+        return risks
+
+    produced = run_stage(
+        record.evaluation_id,
+        "risks",
+        _produce,
+        entity_id=vendor_id,
+        wait_for=[("extract", vendor_id)],
+    )
+    if produced is not None:
+        return produced
+    refreshed = store.get(record.evaluation_id) or record
+    snapshot = completed_risks(refreshed, vendor_id)
+    if snapshot is None:
+        raise ValueError(f"Risk analysis for {vendor_id} did not complete.")
+    return snapshot
 
 
 def verify_record_evidence(
     record: EvaluationRecord,
     claims: list[dict[str, Any]] | str | None = None,
     method: str | None = None,
+    force: bool = False,
 ) -> list[dict[str, Any]]:
     record = store.get(record.evaluation_id) or record
+    if not force and claims in (None, [], "") and completed_evidence(record) is not None:
+        return completed_evidence(record) or []
+    for vendor in record.vendors:
+        wait_for_stage(record.evaluation_id, "extract", vendor.vendor_id)
+    owner = begin_stage(record.evaluation_id, "evidence")
+    if not owner:
+        wait_for_stage(record.evaluation_id, "evidence")
+        refreshed = store.get(record.evaluation_id) or record
+        snapshot = completed_evidence(refreshed)
+        if snapshot is not None and claims in (None, [], ""):
+            return snapshot
+        owner = begin_stage(record.evaluation_id, "evidence")
+    record = store.get(record.evaluation_id) or record
+    documents = document_payloads(record)
+    try:
+        return _verify_record_evidence_unlocked(record, claims, method)
+    except Exception as exc:
+        if owner:
+            end_stage(record.evaluation_id, "evidence", error=exc)
+            owner = False
+        raise
+    finally:
+        if owner:
+            end_stage(record.evaluation_id, "evidence")
+
+
+def _verify_record_evidence_unlocked(
+    record: EvaluationRecord,
+    claims: list[dict[str, Any]] | str | None,
+    method: str | None,
+) -> list[dict[str, Any]]:
     documents = document_payloads(record)
     if isinstance(claims, str):
         from app.services.evidence import parse_claims_payload
@@ -474,7 +634,7 @@ def verify_record_evidence(
         use_llm=_resolved_analysis_method(record, method) == "llm",
     )
     if any(item.get("verification_method") in {"llm", "deterministic_fallback"} for item in checks):
-        record_llm_operation(
+        record_logical_operation_if_needed(
             record.evaluation_id,
             purpose="evidence_verification",
             usage=usage,
@@ -483,10 +643,20 @@ def verify_record_evidence(
             method=str(checks[0].get("verification_method") if checks else "llm"),
         )
 
+    started_at = utc_now()
+
     def _mutate(current: EvaluationRecord) -> None:
-        analysis = current.analysis or {}
-        analysis["evidence"] = checks
-        current.analysis = analysis
+        current.analysis = persist_stage(
+            current.analysis or {},
+            stage="evidence",
+            entity_id=None,
+            payload=checks,
+            provenance_payload=provenance(
+                "evidence",
+                method=str(checks[0].get("verification_method") if checks else method or "deterministic"),
+                started_at=started_at,
+            ),
+        )
 
     store.update(record.evaluation_id, _mutate)
     return checks
@@ -494,47 +664,55 @@ def verify_record_evidence(
 
 def generate_report_from_analysis(record: EvaluationRecord) -> dict[str, Any]:
     record = store.get(record.evaluation_id) or record
-    analysis = record.analysis or {}
     for vendor in record.vendors:
-        if not any(doc.vendor_id == vendor.vendor_id for doc in record.documents):
-            continue
-        extraction = ((record.analysis or {}).get("extractions") or {}).get(vendor.vendor_id) or {}
-        stale = not extraction or not (extraction.get("technical_capabilities") or {}).get("value")
-        if vendor.vendor_id not in ((record.analysis or {}).get("extractions") or {}) or stale:
-            extract_vendor(record, vendor.vendor_id)
+        wait_for_stage(record.evaluation_id, "extract", vendor.vendor_id)
+        wait_for_stage(record.evaluation_id, "compare", vendor.vendor_id)
+        wait_for_stage(record.evaluation_id, "risks", vendor.vendor_id)
+    wait_for_stage(record.evaluation_id, "evidence")
+    record = store.get(record.evaluation_id) or record
+
+    frozen = (record.analysis or {}).get("report_snapshot")
+    if not (isinstance(frozen, dict) and frozen.get("immutable") and frozen.get("complete")):
+        for vendor in record.vendors:
+            if not any(doc.vendor_id == vendor.vendor_id for doc in record.documents):
+                continue
+            if completed_extraction(record, vendor.vendor_id) is None:
+                extract_vendor(record, vendor.vendor_id)
+                record = store.get(record.evaluation_id) or record
+        snapshot = scoring_snapshot(record)
+        for vendor_id, extraction in snapshot["extractions"].items():
+            if completed_comparison(record, vendor_id) is None:
+                compare_vendor(record, vendor_id)
+                record = store.get(record.evaluation_id) or record
+            if completed_risks(record, vendor_id) is None:
+                analyze_vendor(record, vendor_id)
+                record = store.get(record.evaluation_id) or record
+        if completed_evidence(record) is None:
+            verify_record_evidence(record)
             record = store.get(record.evaluation_id) or record
-    extractions = list(((record.analysis or {}).get("extractions") or {}).values())
-    stored_comparisons = (record.analysis or {}).get("comparisons") or {}
-    for extraction in extractions:
-        if extraction["vendor_id"] not in stored_comparisons:
-            compare_vendor(record, extraction["vendor_id"])
-            record = store.get(record.evaluation_id) or record
-    comparisons = list(((record.analysis or {}).get("comparisons") or {}).values())
-    stored_risks = (record.analysis or {}).get("risks") or []
-    vendors_with_risks = {item.get("vendor_id") for item in stored_risks}
-    for extraction in extractions:
-        if extraction["vendor_id"] not in vendors_with_risks:
-            analyze_vendor(record, extraction["vendor_id"])
-            record = store.get(record.evaluation_id) or record
-    risks_raw = (record.analysis or {}).get("risks") or []
+
+        def _freeze(current: EvaluationRecord) -> None:
+            current.analysis = freeze_report_snapshot(current.analysis or {})
+
+        store.update(record.evaluation_id, _freeze)
+        record = store.get(record.evaluation_id) or record
+
+    snapshot = scoring_snapshot(record)
     record = _canonicalize_record(record)
     issues = validate_requirement_definitions(record.requirements)
     blocking = [item for item in issues if "has no configured threshold" in item]
     if blocking:
         raise ValueError("Requirement validation failed before scoring: " + " ".join(blocking))
-    evidence = (record.analysis or {}).get("evidence") or []
-    if not evidence:
-        evidence = verify_record_evidence(record)
-    record = store.get(record.evaluation_id) or record
-    extractions = [_apply_display_name(record, item) for item in ((record.analysis or {}).get("extractions") or {}).values()]
+    extractions = [_apply_display_name(record, item) for item in snapshot["extractions"].values()]
+    comparisons = list(snapshot["comparisons"].values())
+    risks_raw = snapshot["risks"]
+    evidence = snapshot["evidence"]
 
     scores: list[VendorScore] = []
     peer_tcos = collect_peer_tcos(extractions)
     comparison_by_id = {item["vendor_id"]: item for item in comparisons}
     for extraction in extractions:
-        comparison = comparison_by_id.get(extraction["vendor_id"]) or compare_vendor(
-            record, extraction["vendor_id"]
-        )
+        comparison = comparison_by_id.get(extraction["vendor_id"])
         scores.append(
             score_vendor(
                 extraction,
@@ -562,9 +740,50 @@ def generate_report_from_analysis(record: EvaluationRecord) -> dict[str, Any]:
         current.report = report
         analysis = current.analysis or {}
         analysis["scores"] = scores_payload
-        analysis["evidence"] = evidence
         analysis["requirement_validation"] = issues
+        analysis["scoring_snapshot_id"] = snapshot.get("snapshot_id")
         current.analysis = analysis
 
     store.update(record.evaluation_id, _mutate)
     return report_payload
+
+
+def reanalyze_evaluation(
+    evaluation_id: str,
+    *,
+    stages: list[str] | None = None,
+    vendor_id: str | None = None,
+    method: str | None = None,
+) -> dict[str, Any]:
+    """Archive the current immutable analysis and run a fresh analysis without destroying history."""
+    record = store.get(evaluation_id)
+    if record is None:
+        raise KeyError(evaluation_id)
+    requested = stages or ["extraction", "comparison", "risk", "evidence"]
+
+    def _archive(current: EvaluationRecord) -> None:
+        current.analysis = archive_current_analysis(current.analysis or {})
+        current.report = None
+
+    store.update(evaluation_id, _archive)
+    record = store.get(evaluation_id) or record
+    vendors = [item for item in record.vendors if vendor_id is None or item.vendor_id == vendor_id]
+    if "extraction" in requested:
+        for vendor in vendors:
+            if any(doc.vendor_id == vendor.vendor_id for doc in record.documents):
+                extract_vendor(record, vendor.vendor_id, method=method, force=True)
+                record = store.get(evaluation_id) or record
+    if "comparison" in requested:
+        for vendor in vendors:
+            if completed_extraction(record, vendor.vendor_id):
+                compare_vendor(record, vendor.vendor_id, method=method, force=True)
+                record = store.get(evaluation_id) or record
+    if "risk" in requested:
+        for vendor in vendors:
+            if completed_extraction(record, vendor.vendor_id):
+                analyze_vendor(record, vendor.vendor_id, method=method, force=True)
+                record = store.get(evaluation_id) or record
+    if "evidence" in requested:
+        verify_record_evidence(record, method=method, force=True)
+        record = store.get(evaluation_id) or record
+    return generate_report_from_analysis(record)
