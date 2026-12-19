@@ -18,6 +18,8 @@ def check_startup_configuration(settings: Settings | None = None) -> dict[str, o
     report: dict[str, object] = {
         "mock_llm": settings.mock_llm,
         "deployment_name": settings.deployment_name,
+        "tool_deployment_name": settings.tool_deployment_name,
+        "extraction_mode": settings.extraction_mode,
         "model_name": settings.azure_openai_model or None,
         "api_style": settings.api_style,
         "api_version": settings.azure_openai_api_version,

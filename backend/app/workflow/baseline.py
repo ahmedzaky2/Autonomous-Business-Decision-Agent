@@ -58,21 +58,27 @@ def run_workflow_evaluation(evaluation_id: str) -> dict[str, Any]:
                 evaluation_id,
                 "extract_vendor_proposal",
                 {"vendor_id": vendor.vendor_id, "document_id": document.document_id},
-                lambda v=vendor.vendor_id: extract_vendor(store.get(evaluation_id) or record, v),
+                lambda v=vendor.vendor_id: extract_vendor(
+                    store.get(evaluation_id) or record, v, method="deterministic"
+                ),
                 source="workflow",
             )
         execute_tool(
             evaluation_id,
             "compare_vendor_capabilities",
             {"evaluation_id": evaluation_id, "vendor_id": vendor.vendor_id},
-            lambda v=vendor.vendor_id: compare_vendor(store.get(evaluation_id) or record, v),
+            lambda v=vendor.vendor_id: compare_vendor(
+                store.get(evaluation_id) or record, v, method="deterministic"
+            ),
             source="workflow",
         )
         execute_tool(
             evaluation_id,
             "analyze_vendor_risks",
             {"evaluation_id": evaluation_id, "vendor_id": vendor.vendor_id},
-            lambda v=vendor.vendor_id: analyze_vendor(store.get(evaluation_id) or record, v),
+            lambda v=vendor.vendor_id: analyze_vendor(
+                store.get(evaluation_id) or record, v, method="deterministic"
+            ),
             source="workflow",
         )
         execute_tool(
@@ -87,7 +93,7 @@ def run_workflow_evaluation(evaluation_id: str) -> dict[str, Any]:
         evaluation_id,
         "verify_evidence",
         {"evaluation_id": evaluation_id},
-        lambda: verify_record_evidence(store.get(evaluation_id) or record),
+        lambda: verify_record_evidence(store.get(evaluation_id) or record, method="deterministic"),
         source="workflow",
     )
     report = execute_tool(

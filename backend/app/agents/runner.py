@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 from app.agents.llm import build_azure_llm
+from app.llm.usage import merge_run_token_usage
 from app.agents.prompts import AGENT_BACKSTORY, AGENT_GOAL, AGENT_ROLE, task_description
 from app.config import get_settings
 from app.events import emit
@@ -132,7 +133,8 @@ def run_crew_evaluation(evaluation_id: str) -> dict[str, Any]:
     record.metrics = {
         "engine": "crewai",
         "duration_ms": duration_ms,
-        "token_usage": token_usage,
+        "token_usage": merge_run_token_usage(token_usage, record.analysis),
+        "tool_token_usage": (record.analysis or {}).get("llm_usage"),
         "tool_calls": sum(1 for event in record.events if event.event_type == "tool_started"),
         "tool_errors": sum(1 for event in record.events if event.event_type == "tool_failed"),
         "tools_selected": sorted({event.tool_name for event in tool_events if event.tool_name}),

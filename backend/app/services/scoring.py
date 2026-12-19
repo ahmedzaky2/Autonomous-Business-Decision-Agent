@@ -236,8 +236,8 @@ def _technical_score(extraction: dict[str, Any], comparison: dict[str, Any] | No
     coverage = (comparison or {}).get("requirement_coverage") or []
     text = str((extraction.get("technical_capabilities") or {}).get("value") or "").lower()
     if coverage:
-        met = sum(1 for item in coverage if item.get("status") == "met")
-        partial = sum(1 for item in coverage if item.get("status") == "partial")
+        met = sum(1 for item in coverage if item.get("status") in {"met", "supported"})
+        partial = sum(1 for item in coverage if item.get("status") in {"partial", "partially_supported"})
         score = ((met + 0.5 * partial) / len(coverage)) * 100
         if score == 0 and text:
             keywords = [

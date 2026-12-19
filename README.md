@@ -83,6 +83,8 @@ Azure OpenAI, backend only
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
+Phase 1 LLM extraction notes: [docs/PHASE1.md](docs/PHASE1.md)
+
 ## Quick start
 
 Full install and run steps: [docs/SETUP.md](docs/SETUP.md)

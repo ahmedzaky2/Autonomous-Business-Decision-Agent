@@ -34,6 +34,7 @@ def execute_tool(
     arguments: dict[str, Any],
     func: Callable[[], Any],
     source: str = "tool",
+    timeout: int | None = None,
 ) -> Any:
     settings = get_settings()
     record = store.get(evaluation_id)
@@ -79,7 +80,7 @@ def execute_tool(
         source=source,
     )
     timer = Timer()
-    timeout = settings.tool_timeout_seconds
+    timeout = timeout or settings.tool_timeout_seconds
     if record and record.scenario_flags.get("timeout_tool") == tool_name:
         timeout = 1
 

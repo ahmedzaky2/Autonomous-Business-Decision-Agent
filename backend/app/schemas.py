@@ -127,6 +127,8 @@ class CapabilityComparison(BaseModel):
     gaps: list[str]
     supporting_evidence: list[EvidenceRef]
     unverified_claims: list[str]
+    comparison_method: Literal["llm", "deterministic", "deterministic_fallback"] = "deterministic"
+    fallback_reason: str | None = None
 
 
 class CriterionScore(BaseModel):
@@ -163,6 +165,14 @@ class RiskItem(BaseModel):
     business_impact: str
     mitigation: str
     category: str
+    risk_id: str | None = None
+    title: str | None = None
+    explanation: str | None = None
+    affected_field: str | None = None
+    affected_requirement: str | None = None
+    confidence: float | None = None
+    uncertainty: str | None = None
+    analysis_method: Literal["llm", "deterministic", "deterministic_fallback"] | None = None
 
 
 class EvidenceCheck(BaseModel):

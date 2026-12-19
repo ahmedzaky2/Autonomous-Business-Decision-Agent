@@ -35,9 +35,18 @@ class Settings(BaseSettings):
     azure_openai_temperature: float | None = 1.0
     azure_openai_max_completion_tokens: int = 4000
     azure_openai_timeout_seconds: float = 120.0
+    azure_openai_tool_deployment_name: str = ""
 
     llm_deployment: str = ""
     llm_api_style: str = ""
+    llm_max_retries: int = 2
+    llm_retry_backoff_seconds: float = 0.4
+    llm_chunk_chars: int = 3500
+    llm_chunk_overlap_chars: int = 250
+    extraction_mode: Literal["auto", "llm", "deterministic"] = "auto"
+    extraction_timeout_seconds: int = 180
+    analysis_mode: Literal["auto", "llm", "deterministic"] = "auto"
+    analysis_timeout_seconds: int = 180
 
     crewai_verbose: bool = True
     crewai_max_iter: int = 12
@@ -78,6 +87,10 @@ class Settings(BaseSettings):
     @property
     def deployment_name(self) -> str:
         return self.azure_openai_deployment_name or self.llm_deployment
+
+    @property
+    def tool_deployment_name(self) -> str:
+        return self.azure_openai_tool_deployment_name or self.deployment_name
 
     @property
     def api_style(self) -> str:
