@@ -3,9 +3,9 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from app.runtime import append_runtime_event
 from app.schemas import ExecutionEvent
 from app.security import summarize_for_log
-from app.store import store
 
 
 def emit(
@@ -35,7 +35,7 @@ def emit(
         source=source,  # type: ignore[arg-type]
         details=details or {},
     )
-    return store.append_event(evaluation_id, event)
+    return append_runtime_event(evaluation_id, event)
 
 
 class Timer:

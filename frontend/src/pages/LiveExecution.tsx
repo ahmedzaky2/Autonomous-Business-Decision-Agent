@@ -32,13 +32,15 @@ function nextStatus(current: string, payload: EventItem): string {
 }
 
 export default function LiveExecution() {
-  const { evaluationId } = useParams()
+  const { evaluationId, executionId } = useParams()
+  const scopeId = executionId || evaluationId
+  const isTask = Boolean(executionId)
   const [events, setEvents] = useState<EventItem[]>([])
   const [status, setStatus] = useState('connecting')
   const [error, setError] = useState('')
 
   useEffect(() => {
-    if (!evaluationId) return
+    if (!scopeId) return
     let source: EventSource | null = null
     let closed = false
 
@@ -53,7 +55,7 @@ export default function LiveExecution() {
     }
 
     const connect = () => {
-      source = new EventSource(`/api/v1/evaluations/${evaluationId}/events`)
+      source = new EventSource(isTask ? `/api/v1/executions/${scopeId}/events` : `/api/v1/evaluations/${scopeId}/events`)
       source.onmessage = (event) => {
         const payload = JSON.parse(event.data) as EventItem
         applyPayload(payload)
@@ -64,7 +66,7 @@ export default function LiveExecution() {
       source.onerror = () => {
         if (closed) return
         source?.close()
-        api.history(evaluationId).then((history) => {
+        void (isTask ? api.executionHistory(scopeId!) : api.history(scopeId!)).then((history) => {
           setEvents(history.events)
           setStatus(history.status)
           if (TERMINAL.has(history.status)) {
@@ -77,7 +79,7 @@ export default function LiveExecution() {
       }
     }
 
-    api.history(evaluationId).then((history) => {
+    void (isTask ? api.executionHistory(scopeId!) : api.history(scopeId!)).then((history) => {
       setEvents(history.events)
       setStatus(history.status)
     })
@@ -86,7 +88,7 @@ export default function LiveExecution() {
       closed = true
       source?.close()
     }
-  }, [evaluationId])
+  }, [scopeId, isTask])
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-6">
@@ -95,8 +97,11 @@ export default function LiveExecution() {
           <h2 className="text-2xl font-semibold">Live agent execution</h2>
           <p className="text-slate-600">Timeline events come from the backend. Tool calls are distinguished from agent summaries.</p>
         </div>
-        <Link className="rounded-lg border border-slate-300 bg-white px-4 py-2" to={`/evaluations/${evaluationId}/report`}>
-          Open report
+        <Link
+          className="rounded-lg border border-slate-300 bg-white px-4 py-2"
+          to={isTask ? `/tasks/${scopeId}/result` : `/evaluations/${scopeId}/report`}
+        >
+          Open result
         </Link>
       </div>
 

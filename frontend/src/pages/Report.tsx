@@ -13,8 +13,9 @@ import {
 import SectionCard from '../components/SectionCard'
 import { api } from '../lib/api'
 
-export default function ReportPage() {
-  const { evaluationId } = useParams()
+export default function ReportPage({ evaluationIdOverride }: { evaluationIdOverride?: string }) {
+  const params = useParams()
+  const evaluationId = evaluationIdOverride || params.evaluationId
   const [report, setReport] = useState<any>(null)
   const [error, setError] = useState('')
   const [excerpt, setExcerpt] = useState<any>(null)

@@ -4,6 +4,7 @@ import { ClipboardList, LayoutDashboard, PlusCircle } from 'lucide-react'
 const links = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/evaluations/new', label: 'New Evaluation', icon: PlusCircle },
+  { to: '/tasks/new', label: 'New Task', icon: PlusCircle },
 ]
 
 export default function Layout() {

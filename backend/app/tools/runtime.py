@@ -9,7 +9,7 @@ from typing import Any, Callable
 from app.config import get_settings
 from app.events import Timer, emit
 from app.llm.context import llm_operation_context
-from app.store import store
+from app.runtime import get_runtime_record
 
 _call_state: dict[str, dict[str, Any]] = {}
 _lock = threading.Lock()
@@ -38,7 +38,7 @@ def execute_tool(
     timeout: int | None = None,
 ) -> Any:
     settings = get_settings()
-    record = store.get(evaluation_id)
+    record = get_runtime_record(evaluation_id)
     if record and record.scenario_flags.get("fail_tool") == tool_name:
         emit(
             evaluation_id,

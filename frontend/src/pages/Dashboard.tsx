@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, CheckCircle2, FolderKanban, Scale, ShieldCheck, Users } from 'lucide-react'
 import SectionCard from '../components/SectionCard'
-import { api, type EvaluationSummary } from '../lib/api'
+import { api, type EvaluationSummary, type ExecutionSummary } from '../lib/api'
 
 const SETUP_BOXES = [
   {
@@ -24,16 +24,17 @@ const SETUP_BOXES = [
 
 export default function Dashboard() {
   const [items, setItems] = useState<EvaluationSummary[]>([])
+  const [executions, setExecutions] = useState<ExecutionSummary[]>([])
   const [stats, setStats] = useState({ total_evaluations: 0, completed_evaluations: 0, uploaded_vendors: 0 })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    api
-      .list()
-      .then((data) => {
-        setItems(data.items)
-        setStats(data.stats)
+    Promise.all([api.list(), api.listExecutions().catch(() => ({ items: [] }))])
+      .then(([data, executionData]) => {
+        setItems(data.items || [])
+        setStats(data.stats || { total_evaluations: 0, completed_evaluations: 0, uploaded_vendors: 0 })
+        setExecutions(executionData.items || [])
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false))
@@ -46,9 +47,14 @@ export default function Dashboard() {
           <h2 className="text-2xl font-semibold">Evaluation dashboard</h2>
           <p className="text-slate-600">Track vendor evaluations, live agent runs, and decision reports.</p>
         </div>
-        <Link to="/evaluations/new" className="rounded-xl bg-[#0f2744] px-4 py-2 text-white">
-          Create New Evaluation
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/tasks/new" className="rounded-xl border border-slate-300 bg-white px-4 py-2">
+            Create New Task
+          </Link>
+          <Link to="/evaluations/new" className="rounded-xl bg-[#0f2744] px-4 py-2 text-white">
+            Create New Evaluation
+          </Link>
+        </div>
       </div>
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-red-700">{error}</div>}
 
@@ -75,6 +81,30 @@ export default function Dashboard() {
               <box.icon className="mb-3 text-sky-700" size={20} />
               <h4 className="font-medium">{box.title}</h4>
               <p className="mt-1 text-sm text-slate-600">{box.description}</p>
+            </div>
+          ))}
+        </div>
+      </SectionCard>
+
+      <SectionCard title="Recent task executions" description="Generic tasks keep their own execution records and validated results.">
+        {executions.length === 0 && <p className="text-sm text-slate-500">No generic task executions yet.</p>}
+        <div className="space-y-3">
+          {executions.map((item) => (
+            <div key={item.execution_id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-4">
+              <div>
+                <p className="font-medium">{item.name}</p>
+                <p className="text-sm text-slate-500">
+                  {item.task_definition_id} · {item.document_count} documents · {item.status}
+                </p>
+              </div>
+              <div className="flex gap-3 text-sm">
+                <Link className="rounded-lg border border-slate-300 px-3 py-2 text-sky-800" to={`/tasks/${item.execution_id}/run`}>
+                  Live run
+                </Link>
+                <Link className="rounded-lg bg-slate-900 px-3 py-2 text-white" to={`/tasks/${item.execution_id}/result`}>
+                  Result
+                </Link>
+              </div>
             </div>
           ))}
         </div>

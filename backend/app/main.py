@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routes import router
+from app.api.task_routes import router as task_router, seed_templates
 from app.config import get_settings
 from app.logging_config import configure_logging
 from app.startup import ConfigurationError, check_startup_configuration
@@ -23,12 +24,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.include_router(router)
+app.include_router(task_router)
 
 
 @app.on_event("startup")
 def on_startup() -> None:
     try:
         report = check_startup_configuration(settings)
+        seed_templates()
         logger.info("Startup configuration: %s", {k: v for k, v in report.items() if k != "api_key"})
     except ConfigurationError as exc:
         logger.error("Startup configuration check failed: %s", exc)

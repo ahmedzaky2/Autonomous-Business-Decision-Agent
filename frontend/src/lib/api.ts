@@ -107,4 +107,65 @@ export const api = {
   exportUrl: (id: string) => `${API_BASE}/evaluations/${id}/report/export`,
   excerpt: (id: string, documentId: string, page?: number) =>
     request<any>(`/evaluations/${id}/documents/${documentId}/excerpt${page ? `?page=${page}` : ''}`),
+  templates: () => request<{ items: TaskTemplate[] }>('/task-templates'),
+  createTask: (payload: unknown) =>
+    request<any>('/task-definitions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  createExecution: (payload: unknown) =>
+    request<{ execution_id: string; linked_evaluation_id?: string | null }>('/executions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+  listExecutions: () => request<{ items: ExecutionSummary[] }>('/executions'),
+  getExecution: (id: string) => request<any>(`/executions/${id}`),
+  uploadExecutionDocument: async (id: string, file: File, extra?: Record<string, string>) => {
+    const form = new FormData()
+    form.append('file', file)
+    if (extra) {
+      Object.entries(extra).forEach(([key, value]) => form.append(key, value))
+    }
+    const response = await fetch(`${API_BASE}/executions/${id}/documents`, { method: 'POST', body: form })
+    if (!response.ok) throw new Error(await response.text())
+    return response.json()
+  },
+  runExecution: (id: string, engine: 'crewai' | 'workflow' | 'mock' = 'crewai') =>
+    request(`/executions/${id}/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ engine }),
+    }),
+  executionHistory: (id: string) => request<{ status: string; events: any[] }>(`/executions/${id}/events/history`),
+  executionResult: (id: string) => request<{ validated: boolean; output: any; warnings?: string[] }>(`/executions/${id}/result`),
+  executionExportUrl: (id: string) => `${API_BASE}/executions/${id}/export`,
+  executionExcerpt: (id: string, documentId: string, page?: number) =>
+    request<any>(`/executions/${id}/documents/${documentId}/excerpt${page ? `?page=${page}` : ''}`),
+}
+
+export type TaskTemplate = {
+  task_id: string
+  name: string
+  description: string
+  objective: string
+  instructions: string
+  domain: string
+  extraction_schema: any
+  output_schema: any
+  available_tools: string[]
+  configuration: Record<string, unknown>
+}
+
+export type ExecutionSummary = {
+  execution_id: string
+  task_definition_id: string
+  name: string
+  status: string
+  engine?: string | null
+  document_count: number
+  created_at: string
+  output_validated: boolean
+  linked_evaluation_id?: string | null
 }

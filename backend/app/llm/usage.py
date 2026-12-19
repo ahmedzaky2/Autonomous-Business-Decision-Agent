@@ -7,7 +7,7 @@ from app.llm.context import current_evaluation_id, current_tool_name, mark_provi
 from app.llm.service import TokenUsage
 from app.llm.versions import prompt_version
 from app.schemas import utc_now
-from app.store import store
+from app.runtime import get_runtime_record, update_runtime_record
 
 
 def estimate_cost(usage: TokenUsage | dict[str, Any] | None) -> dict[str, Any]:
@@ -107,7 +107,9 @@ def record_llm_operation(
         record.metrics = metrics
 
     try:
-        store.update(evaluation_id, _mutate)
+        if get_runtime_record(evaluation_id) is None:
+            return
+        update_runtime_record(evaluation_id, _mutate)
     except KeyError:
         return
 

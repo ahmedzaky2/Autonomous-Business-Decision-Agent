@@ -121,4 +121,6 @@ def get_settings() -> Settings:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     (settings.data_dir / "evaluations").mkdir(parents=True, exist_ok=True)
     (settings.data_dir / "uploads").mkdir(parents=True, exist_ok=True)
+    (settings.data_dir / "task_definitions").mkdir(parents=True, exist_ok=True)
+    (settings.data_dir / "task_executions").mkdir(parents=True, exist_ok=True)
     return settings

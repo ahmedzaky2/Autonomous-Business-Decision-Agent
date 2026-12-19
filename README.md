@@ -1,19 +1,19 @@
 # Autonomous Business Decision Agent
 
-CrewAI and Azure OpenAI decision-support app for vendor evaluation.
+CrewAI and Azure OpenAI task platform with Vendor Evaluation as a built-in template.
 
 ## Objective
 
-The objective of this application is to help a business user compare vendor proposals against stated requirements and produce an evidence-based recommendation.
+The objective of this application is to run evidence-based analysis tasks over uploaded documents. Vendor Evaluation remains the specialized built-in template for comparing proposals against stated requirements.
 
 A user can:
 
-- define mandatory requirements, scoring criteria, and weights
-- upload vendor proposals as PDF, DOCX, or XLSX files
-- extract structured facts from those documents
-- compare technical capability, price, SLA, and risk
-- verify claims against page-level excerpts
-- review a ranked recommendation with trade-offs and missing information
+- select a built-in task template or create a validated task definition
+- define mandatory requirements, scoring criteria, and weights for Vendor Evaluation
+- upload PDF, DOCX, or XLSX documents
+- extract structured facts using the task extraction schema
+- compare findings, review risks, and verify claims against page-level excerpts
+- review a validated structured result, including the vendor ranking report when that template is used
 
 The system recommends a vendor for human review. It does **not** approve procurement, award a contract, sign an agreement, or authorize payment. The cheapest proposal is never selected on price alone.
 
@@ -73,9 +73,10 @@ The report shows the recommendation, ranking, scores, risks, and evidence excerp
 React dashboard
     | REST + SSE
 FastAPI backend
-    |-- local evaluation store
+    |-- evaluation store and task execution store
+    |-- task templates and validated task definitions
     |-- document extraction
-    |-- scoring, risks, evidence, report
+    |-- generic analysis tools and vendor scoring tools
     |-- CrewAI agent tools
     '-- sequential workflow baseline
 Azure OpenAI, backend only
@@ -86,6 +87,8 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 Phase 1 LLM extraction notes: [docs/PHASE1.md](docs/PHASE1.md)
 
 Phase 2.5 reliability notes: [docs/PHASE2.5.md](docs/PHASE2.5.md)
+
+Phase 3 generic task platform notes: [docs/PHASE3.md](docs/PHASE3.md)
 
 ## Quick start
 
@@ -120,10 +123,10 @@ Open [http://127.0.0.1:5173](http://127.0.0.1:5173).
 
 ## Demo flow
 
-1. Create a new evaluation.
-2. Upload sample proposals from `samples/`.
+1. Create a new evaluation, or open New Task and select a template.
+2. Upload sample proposals from `samples/`, or use `financial_q3_report.docx` and `contract_msa_northwind.docx`.
 3. Start the CrewAI run or the workflow baseline.
-4. Inspect the live timeline, mandatory failures, evidence, and report.
+4. Inspect the live timeline, extracted facts, evidence, and validated result.
 
 Default sample set:
 
@@ -154,4 +157,5 @@ npm test
 - [Setup and run guide](docs/SETUP.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Phase 2.5 reliability](docs/PHASE2.5.md)
+- [Phase 3 generic task platform](docs/PHASE3.md)
 - [Demo scenarios](docs/DEMO.md)
