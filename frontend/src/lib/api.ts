@@ -49,9 +49,36 @@ export type Requirements = {
   }
 }
 
+function readCookie(name: string): string {
+  const match = document.cookie.split('; ').find((item) => item.startsWith(`${name}=`))
+  return match ? decodeURIComponent(match.split('=').slice(1).join('=')) : ''
+}
+
+function csrfHeaders(extra?: HeadersInit): Headers {
+  const headers = new Headers(extra)
+  const token = readCookie('abda_csrf')
+  if (token) headers.set('X-CSRF-Token', token)
+  return headers
+}
+
+async function ensureCsrf(): Promise<void> {
+  if (readCookie('abda_csrf')) return
+  await fetch(`${API_BASE}/auth/csrf`, { credentials: 'include' })
+}
+
+function redirectIfUnauthorized(path: string, status: number) {
+  if (status === 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/me') && window.location.pathname !== '/signin') {
+    window.location.assign('/signin')
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init)
+  const method = (init?.method || 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') await ensureCsrf()
+  const headers = method === 'GET' || method === 'HEAD' ? new Headers(init?.headers) : csrfHeaders(init?.headers)
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: 'include' })
   if (!response.ok) {
+    redirectIfUnauthorized(path, response.status)
     const detail = await response.text()
     throw new Error(detail || `Request failed: ${response.status}`)
   }
@@ -62,6 +89,28 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
+  csrf: () => request<{ csrf_token: string }>('/auth/csrf'),
+  login: async (username: string, password: string) => {
+    await ensureCsrf()
+    return request<{ username: string; status: string }>('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password }),
+    })
+  },
+  logout: () => request<{ status: string }>('/auth/logout', { method: 'POST' }),
+  me: () => request<{ username: string }>('/auth/me'),
+  platform: () =>
+    request<{
+      app_name: string
+      app_env: string
+      mock_llm: boolean
+      extraction_mode: string
+      analysis_mode: string
+      azure_configured: boolean
+      allowed_extensions: string[]
+      max_upload_mb: number
+    }>('/auth/status'),
   defaults: () => request<{ requirements: Requirements; disclaimer: string }>('/defaults'),
   list: () =>
     request<{
@@ -76,6 +125,7 @@ export const api = {
     }),
   get: (id: string) => request<any>(`/evaluations/${id}`),
   upload: async (id: string, vendorId: string, vendorName: string, file: File, onProgress?: (pct: number) => void) => {
+    await ensureCsrf()
     const form = new FormData()
     form.append('vendor_id', vendorId)
     form.append('vendor_name', vendorName)
@@ -83,10 +133,14 @@ export const api = {
     return new Promise<DocumentRecord>((resolve, reject) => {
       const xhr = new XMLHttpRequest()
       xhr.open('POST', `${API_BASE}/evaluations/${id}/documents`)
+      xhr.withCredentials = true
+      const token = readCookie('abda_csrf')
+      if (token) xhr.setRequestHeader('X-CSRF-Token', token)
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && onProgress) onProgress(Math.round((event.loaded / event.total) * 100))
       }
       xhr.onload = () => {
+        if (xhr.status === 401) redirectIfUnauthorized(`/evaluations/${id}/documents`, 401)
         if (xhr.status >= 200 && xhr.status < 300) resolve(JSON.parse(xhr.responseText))
         else reject(new Error(xhr.responseText || 'Upload failed'))
       }
@@ -103,6 +157,7 @@ export const api = {
       body: JSON.stringify({ engine }),
     }),
   report: (id: string) => request<any>(`/evaluations/${id}/report`),
+  reanalyzeEvaluation: (id: string) => request<any>(`/evaluations/${id}/reanalyze`, { method: 'POST' }),
   history: (id: string) => request<{ status: string; events: any[] }>(`/evaluations/${id}/events/history`),
   exportUrl: (id: string) => `${API_BASE}/evaluations/${id}/report/export`,
   excerpt: (id: string, documentId: string, page?: number) =>
@@ -123,13 +178,22 @@ export const api = {
   listExecutions: () => request<{ items: ExecutionSummary[] }>('/executions'),
   getExecution: (id: string) => request<any>(`/executions/${id}`),
   uploadExecutionDocument: async (id: string, file: File, extra?: Record<string, string>) => {
+    await ensureCsrf()
     const form = new FormData()
     form.append('file', file)
     if (extra) {
       Object.entries(extra).forEach(([key, value]) => form.append(key, value))
     }
-    const response = await fetch(`${API_BASE}/executions/${id}/documents`, { method: 'POST', body: form })
-    if (!response.ok) throw new Error(await response.text())
+    const response = await fetch(`${API_BASE}/executions/${id}/documents`, {
+      method: 'POST',
+      body: form,
+      credentials: 'include',
+      headers: csrfHeaders(),
+    })
+    if (!response.ok) {
+      redirectIfUnauthorized(`/executions/${id}/documents`, response.status)
+      throw new Error(await response.text())
+    }
     return response.json()
   },
   runExecution: (id: string, engine: 'crewai' | 'workflow' | 'mock' = 'crewai') =>
@@ -140,6 +204,7 @@ export const api = {
     }),
   executionHistory: (id: string) => request<{ status: string; events: any[] }>(`/executions/${id}/events/history`),
   executionResult: (id: string) => request<{ validated: boolean; output: any; warnings?: string[] }>(`/executions/${id}/result`),
+  reanalyzeExecution: (id: string) => request<any>(`/executions/${id}/reanalyze`, { method: 'POST' }),
   executionExportUrl: (id: string) => `${API_BASE}/executions/${id}/export`,
   executionExcerpt: (id: string, documentId: string, page?: number) =>
     request<any>(`/executions/${id}/documents/${documentId}/excerpt${page ? `?page=${page}` : ''}`),
@@ -156,11 +221,13 @@ export type TaskTemplate = {
   output_schema: any
   available_tools: string[]
   configuration: Record<string, unknown>
+  builtin?: boolean
 }
 
 export type ExecutionSummary = {
   execution_id: string
   task_definition_id: string
+  template_id?: string | null
   name: string
   status: string
   engine?: string | null
@@ -168,4 +235,5 @@ export type ExecutionSummary = {
   created_at: string
   output_validated: boolean
   linked_evaluation_id?: string | null
+  error?: string | null
 }

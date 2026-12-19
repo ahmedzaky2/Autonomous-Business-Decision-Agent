@@ -183,6 +183,7 @@ def list_executions() -> dict:
             {
                 "execution_id": item.execution_id,
                 "task_definition_id": item.task_definition_id,
+                "template_id": item.template_id,
                 "name": item.name,
                 "status": item.status,
                 "engine": item.engine,
@@ -190,6 +191,7 @@ def list_executions() -> dict:
                 "created_at": item.created_at,
                 "output_validated": item.output_validated,
                 "linked_evaluation_id": item.linked_evaluation_id,
+                "error": item.error,
             }
             for item in items
         ]

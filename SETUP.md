@@ -81,6 +81,9 @@ Copy-Item .env.example .env
 Set at least:
 
 ```text
+ADMIN_USERNAME=admin
+ADMIN_PASSWORD=choose-a-strong-local-password
+AUTH_SECRET_KEY=choose-a-long-random-secret
 MOCK_LLM=false
 AZURE_OPENAI_ENDPOINT=https://your-resource.openai.azure.com/
 AZURE_OPENAI_API_KEY=your-key
@@ -167,13 +170,13 @@ The Vite dev server proxies `/api` to the backend on port 8000.
 
 ## 10. Use the app
 
-1. Open the dashboard.
-2. Create a new evaluation.
-3. Keep or edit mandatory requirements, criteria, and weights.
-4. Add vendors and upload PDF, DOCX, or XLSX proposals.
-5. Start the evaluation.
+1. Sign in with the Admin account from `.env`.
+2. Open New Task and select a template, or open Vendor Evaluation setup.
+3. For Vendor Evaluation, keep or edit mandatory requirements, criteria, and weights.
+4. Upload PDF, DOCX, or XLSX documents.
+5. Start the run.
 6. Watch the live execution timeline.
-7. Open the decision report, inspect evidence, and export PDF.
+7. Open the validated report, inspect evidence, and export PDF.
 
 The report is decision support only. It does not approve procurement, award a contract, or authorize payment.
 
@@ -208,8 +211,9 @@ The backend still needs to be running for API calls.
 
 | Problem | What to check |
 | --- | --- |
-| Backend fails at startup | `.env` values, Azure deployment name, or set `MOCK_LLM=true` |
-| Frontend cannot load evaluations | Backend is running on port 8000 |
+| Backend fails at startup | `.env` values, Admin credentials, Azure deployment name, or set `MOCK_LLM=true` |
+| Sign-in fails | `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` |
+| Frontend cannot load evaluations | Backend is running on port 8000 and the Admin session is active |
 | Port already in use | Stop the old process, or change the port and CORS origin |
 | Upload rejected | Use `.pdf`, `.docx`, or `.xlsx` under 15 MB |
 | Scanned PDF has no text | The app does not run OCR; upload a text PDF, DOCX, or XLSX |

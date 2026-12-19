@@ -1,9 +1,28 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   font-family: "Segoe UI", Inter, system-ui, sans-serif;
-  color: #102033;
-  background: #f4f7fb;
+  --bg: #f4f7fb;
+  --surface: #ffffff;
+  --text: #102033;
+  --muted: #5b6b7c;
+  --border: #d7e0ea;
+  --accent: #0f2744;
+  --accent-soft: #e8eef6;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.dark {
+  --bg: #0b1220;
+  --surface: #121a2b;
+  --text: #e8eef6;
+  --muted: #9aabc0;
+  --border: #2a3a52;
+  --accent: #8fb4e8;
+  --accent-soft: #1b2940;
 }
 
 html,
@@ -13,6 +32,8 @@ body,
   min-height: 100vh;
   max-width: 100%;
   overflow-x: hidden;
+  background: var(--bg);
+  color: var(--text);
 }
 
 input,

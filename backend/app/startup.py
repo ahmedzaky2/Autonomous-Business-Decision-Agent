@@ -4,6 +4,7 @@ import logging
 
 import httpx
 
+from app.auth import AuthConfigurationError, initialize_auth, validate_auth_configuration
 from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
@@ -15,8 +16,14 @@ class ConfigurationError(RuntimeError):
 
 def check_startup_configuration(settings: Settings | None = None) -> dict[str, object]:
     settings = settings or get_settings()
+    try:
+        validate_auth_configuration(settings)
+        initialize_auth(settings)
+    except AuthConfigurationError as exc:
+        raise ConfigurationError(str(exc)) from exc
     report: dict[str, object] = {
         "mock_llm": settings.mock_llm,
+        "admin_configured": True,
         "deployment_name": settings.deployment_name,
         "tool_deployment_name": settings.tool_deployment_name,
         "extraction_mode": settings.extraction_mode,

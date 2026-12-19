@@ -59,6 +59,13 @@ class Settings(BaseSettings):
     max_upload_mb: int = 15
     allowed_extensions: str = ".pdf,.docx,.xlsx"
 
+    admin_username: str = ""
+    admin_password: str = ""
+    auth_secret_key: str = ""
+    session_ttl_seconds: int = 28800
+    login_max_attempts: int = 5
+    login_lockout_seconds: int = 900
+
     @field_validator("data_dir", mode="before")
     @classmethod
     def _parse_data_dir(cls, value: object) -> Path:
@@ -73,6 +80,10 @@ class Settings(BaseSettings):
     @classmethod
     def _deployment_alias(cls, value: object, info) -> object:
         return value
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.app_env.lower() in {"production", "prod"}
 
     @property
     def cors_origin_list(self) -> list[str]:

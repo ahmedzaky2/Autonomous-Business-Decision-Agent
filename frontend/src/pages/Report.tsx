@@ -19,11 +19,26 @@ export default function ReportPage({ evaluationIdOverride }: { evaluationIdOverr
   const [report, setReport] = useState<any>(null)
   const [error, setError] = useState('')
   const [excerpt, setExcerpt] = useState<any>(null)
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     if (!evaluationId) return
     api.report(evaluationId).then(setReport).catch((err) => setError(err.message))
   }, [evaluationId])
+
+  async function reanalyze() {
+    if (!evaluationId) return
+    setBusy(true)
+    setError('')
+    try {
+      const payload = await api.reanalyzeEvaluation(evaluationId)
+      setReport(payload.report || payload)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Re-analysis failed')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   if (error) return <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">{error}. The evaluation may still be running.</div>
   if (!report) return <p>Loading report...</p>
@@ -49,9 +64,14 @@ export default function ReportPage({ evaluationIdOverride }: { evaluationIdOverr
           <h2 className="text-2xl font-semibold">Decision report</h2>
           <p className="text-slate-600">{report.disclaimer}</p>
         </div>
-        <a className="rounded-lg bg-[#0f2744] px-4 py-2 text-white" href={api.exportUrl(evaluationId!)}>
-          Export PDF
-        </a>
+        <div className="flex gap-2">
+          <button className="rounded-lg border border-slate-300 px-4 py-2" disabled={busy} onClick={reanalyze}>
+            {busy ? 'Re-analyzing...' : 'Re-analyze'}
+          </button>
+          <a className="rounded-lg bg-[#0f2744] px-4 py-2 text-white" href={api.exportUrl(evaluationId!)}>
+            Export PDF
+          </a>
+        </div>
       </div>
 
       <SectionCard title="Executive summary">
@@ -59,7 +79,7 @@ export default function ReportPage({ evaluationIdOverride }: { evaluationIdOverr
         <p className="mt-3 font-medium">Recommended vendor: {report.recommended_vendor_name || 'None'}</p>
       </SectionCard>
 
-      <SectionCard title="Vendor ranking">
+      <SectionCard title="Vendor ranking" description="Scores are calculated deterministically after mandatory-requirement checks. They are not LLM arithmetic.">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[36rem] text-left text-sm">
             <thead>
